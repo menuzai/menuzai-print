@@ -27,7 +27,7 @@
       "print.html",
       "assets/**"
     ],
-    "directories": { "output": "dist2" },
+    "directories": { "output": "dist3" },
     "win": {
       "icon": "assets/icon.ico",
       "target": [{ "target": "nsis", "arch": ["x64"] }, { "target": "portable", "arch": ["x64"] }],
@@ -41,7 +41,8 @@
       "oneClick": true,
       "perMachine": false,
       "allowToChangeInstallationDirectory": false,
-      "createDesktopShortcut": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
       "runAfterFinish": true
     }
   }
