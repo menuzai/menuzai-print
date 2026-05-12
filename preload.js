@@ -1,7 +1,8 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("api", {
-  login: (email, password) => ipcRenderer.invoke("login", { email, password }),
+  sendOtp: (email) => ipcRenderer.invoke("send-otp", { email }),
+  verifyOtp: (email, token) => ipcRenderer.invoke("verify-otp", { email, token }),
   logout: () => ipcRenderer.invoke("logout"),
   getState: () => ipcRenderer.invoke("get-state"),
   getPrinters: () => ipcRenderer.invoke("get-printers"),

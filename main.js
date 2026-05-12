@@ -170,11 +170,17 @@ async function initSupabase(session) {
   startRealtime();
 }
 
-async function login(email, password) {
+async function sendOtp(email) {
   const { createClient } = require("@supabase/supabase-js");
   supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+  if (error) return { error: error.message };
+  return { ok: true };
+}
+
+async function verifyOtp(email, token) {
+  const { data, error } = await supabase.auth.verifyOtp({ email, token, type: "email" });
   if (error) return { error: error.message };
 
   store.set("session", data.session);
@@ -355,7 +361,8 @@ function buildComandaHtml(order, items) {
 }
 
 // ── IPC handlers ──────────────────────────────────────────────────────────────
-ipcMain.handle("login", async (_, { email, password }) => login(email, password));
+ipcMain.handle("send-otp", async (_, { email }) => sendOtp(email));
+ipcMain.handle("verify-otp", async (_, { email, token }) => verifyOtp(email, token));
 ipcMain.handle("logout", async () => logout());
 
 ipcMain.handle("get-state", () => ({

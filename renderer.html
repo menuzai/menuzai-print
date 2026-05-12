@@ -208,18 +208,28 @@
       <h2>Entrar no MenuzAI Print</h2>
       <p>Use a mesma conta do seu painel MenuzAI</p>
 
-      <div>
-        <label for="email">E-mail</label>
-        <input type="email" id="email" placeholder="seu@email.com" autocomplete="email" />
-      </div>
-      <div>
-        <label for="password">Senha</label>
-        <input type="password" id="password" placeholder="••••••••" autocomplete="current-password" />
+      <!-- Step 1: email -->
+      <div id="step-email">
+        <div>
+          <label for="email">E-mail</label>
+          <input type="email" id="email" placeholder="seu@email.com" autocomplete="email" />
+        </div>
+        <div id="login-error" style="display:none;" class="error-msg"></div>
+        <button class="btn btn-primary" id="send-btn" onclick="doSendOtp()">Enviar código</button>
       </div>
 
-      <div id="login-error" style="display:none;" class="error-msg"></div>
-
-      <button class="btn btn-primary" id="login-btn" onclick="doLogin()">Entrar</button>
+      <!-- Step 2: OTP code -->
+      <div id="step-otp" style="display:none;">
+        <p id="otp-hint" style="font-size:12px;color:#6b7280;text-align:center;margin-bottom:4px;"></p>
+        <div>
+          <label for="otp">Código de 6 dígitos</label>
+          <input type="text" id="otp" placeholder="000000" maxlength="6" autocomplete="one-time-code"
+            style="letter-spacing:0.3em;font-size:18px;text-align:center;" />
+        </div>
+        <div id="otp-error" style="display:none;" class="error-msg"></div>
+        <button class="btn btn-primary" id="verify-btn" onclick="doVerifyOtp()">Entrar</button>
+        <button class="btn btn-outline" onclick="backToEmail()" style="margin-top:4px;">← Usar outro e-mail</button>
+      </div>
     </div>
 
     <!-- ── DASHBOARD ── -->
@@ -302,27 +312,61 @@
         renderOrders(data.recentOrders);
       });
 
-      // Enter key on password
-      document.getElementById("password").addEventListener("keydown", (e) => {
-        if (e.key === "Enter") doLogin();
+      document.getElementById("email").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") doSendOtp();
+      });
+      document.getElementById("otp").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") doVerifyOtp();
       });
     });
 
-    // ── Login ─────────────────────────────────────────────────────────────────
-    async function doLogin() {
-      const email = document.getElementById("email").value.trim();
-      const password = document.getElementById("password").value;
-      if (!email || !password) return;
+    // ── Login — Step 1: send OTP ──────────────────────────────────────────────
+    let _otpEmail = "";
 
-      const btn = document.getElementById("login-btn");
+    async function doSendOtp() {
+      const email = document.getElementById("email").value.trim();
+      if (!email) return;
+
+      const btn = document.getElementById("send-btn");
       btn.disabled = true;
-      btn.innerHTML = '<span class="spinner"></span>Entrando...';
+      btn.innerHTML = '<span class="spinner"></span>Enviando...';
       hideLoginError();
 
-      const result = await window.api.login(email, password);
+      const result = await window.api.sendOtp(email);
 
       if (result.error) {
         showLoginError(result.error);
+        btn.disabled = false;
+        btn.textContent = "Enviar código";
+        return;
+      }
+
+      _otpEmail = email;
+      document.getElementById("step-email").style.display = "none";
+      document.getElementById("step-otp").style.display = "flex";
+      document.getElementById("step-otp").style.flexDirection = "column";
+      document.getElementById("step-otp").style.gap = "12px";
+      document.getElementById("otp-hint").textContent = `Código enviado para ${email}`;
+      document.getElementById("otp").focus();
+      btn.disabled = false;
+      btn.textContent = "Enviar código";
+    }
+
+    // ── Login — Step 2: verify OTP ────────────────────────────────────────────
+    async function doVerifyOtp() {
+      const token = document.getElementById("otp").value.trim();
+      if (token.length < 6) return;
+
+      const btn = document.getElementById("verify-btn");
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span>Verificando...';
+      document.getElementById("otp-error").style.display = "none";
+
+      const result = await window.api.verifyOtp(_otpEmail, token);
+
+      if (result.error) {
+        document.getElementById("otp-error").textContent = result.error;
+        document.getElementById("otp-error").style.display = "block";
         btn.disabled = false;
         btn.textContent = "Entrar";
         return;
@@ -330,6 +374,14 @@
 
       showDashboard({ restaurant: result.restaurant });
       loadPrinters(null);
+    }
+
+    function backToEmail() {
+      document.getElementById("step-otp").style.display = "none";
+      document.getElementById("step-email").style.display = "flex";
+      document.getElementById("step-email").style.flexDirection = "column";
+      document.getElementById("step-email").style.gap = "12px";
+      document.getElementById("otp").value = "";
     }
 
     async function doLogout() {
@@ -352,6 +404,13 @@
       document.getElementById("dashboard-view").style.display = "none";
       document.getElementById("header-sub").textContent = "Impressão automática de pedidos";
       setStatusBadge(false);
+      // Reset to step 1
+      document.getElementById("step-email").style.display = "flex";
+      document.getElementById("step-otp").style.display = "none";
+      document.getElementById("email").value = "";
+      document.getElementById("otp").value = "";
+      hideLoginError();
+      _otpEmail = "";
     }
 
     function showDashboard(state) {
