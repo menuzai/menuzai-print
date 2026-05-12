@@ -4,13 +4,10 @@ const fs = require("fs");
 
 const SIZE = 512;
 const RADIUS = SIZE * 0.22; // corner radius
-const BG_COLOR = { r: 249, g: 115, b: 22 }; // #f97316 orange
-
-// Create rounded-square orange background SVG
+// Create rounded-square white background SVG
 const svg = `
 <svg width="${SIZE}" height="${SIZE}" xmlns="http://www.w3.org/2000/svg">
-  <rect width="${SIZE}" height="${SIZE}" rx="${RADIUS}" ry="${RADIUS}"
-        fill="rgb(${BG_COLOR.r},${BG_COLOR.g},${BG_COLOR.b})"/>
+  <rect width="${SIZE}" height="${SIZE}" rx="${RADIUS}" ry="${RADIUS}" fill="white"/>
 </svg>`;
 
 async function main() {
