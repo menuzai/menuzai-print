@@ -29,7 +29,7 @@
       "assets/**"
     ],
     "directories": {
-      "output": "dist5"
+      "output": "dist6"
     },
     "win": {
       "icon": "assets/icon.ico",

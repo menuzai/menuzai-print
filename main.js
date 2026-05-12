@@ -213,6 +213,7 @@ function startRealtime() {
 
   realtimeChannel = supabase
     .channel(`orders-print-${currentRestaurant.id}`)
+    // Novo pedido chega → mostra notificação e adiciona na lista
     .on(
       "postgres_changes",
       {
@@ -221,7 +222,24 @@ function startRealtime() {
         table: "orders",
         filter: `restaurant_id=eq.${currentRestaurant.id}`,
       },
-      (payload) => handleNewOrder(payload.new)
+      (payload) => handleOrderReceived(payload.new)
+    )
+    // Restaurante aceita pedido (status → "preparing") → imprime
+    .on(
+      "postgres_changes",
+      {
+        event: "UPDATE",
+        schema: "public",
+        table: "orders",
+        filter: `restaurant_id=eq.${currentRestaurant.id}`,
+      },
+      (payload) => {
+        const order = payload.new;
+        const prev  = payload.old;
+        if (order.status === "preparing" && prev.status !== "preparing") {
+          handleOrderAccepted(order);
+        }
+      }
     )
     .subscribe((status) => {
       isConnected = status === "SUBSCRIBED";
@@ -239,27 +257,49 @@ function stopRealtime() {
 }
 
 // ── Order handling ────────────────────────────────────────────────────────────
-async function handleNewOrder(order) {
+
+// Pedido chegou (INSERT) — notifica e mostra na lista, ainda não imprime
+function handleOrderReceived(order) {
   if (order.is_test) return;
 
-  // Add to recent
   recentOrders.unshift({ ...order, printed: false, time: new Date().toLocaleTimeString("pt-BR") });
   if (recentOrders.length > 20) recentOrders.pop();
 
   sendToRenderer("new-order", { order, recentOrders });
 
-  // Native notification
   new Notification({
     title: `🔔 Novo pedido #${order.order_number}`,
+    body: `${order.customer_name || "Cliente"} — R$${(order.total_price || 0).toFixed(2)} — Aguardando aceitação`,
+    silent: false,
+  }).show();
+}
+
+// Pedido aceito (UPDATE → "preparing") — imprime a comanda
+async function handleOrderAccepted(order) {
+  if (order.is_test) return;
+
+  // Atualiza ou adiciona na lista (pode ter chegado antes do INSERT chegar)
+  const idx = recentOrders.findIndex(o => o.id === order.id);
+  if (idx >= 0) {
+    recentOrders[idx] = { ...recentOrders[idx], ...order, printed: false };
+  } else {
+    recentOrders.unshift({ ...order, printed: false, time: new Date().toLocaleTimeString("pt-BR") });
+    if (recentOrders.length > 20) recentOrders.pop();
+  }
+
+  sendToRenderer("new-order", { order, recentOrders });
+
+  new Notification({
+    title: `🖨️ Imprimindo pedido #${order.order_number}`,
     body: `${order.customer_name || "Cliente"} — R$${(order.total_price || 0).toFixed(2)}`,
     silent: false,
   }).show();
 
-  // Print
   const selectedPrinter = store.get("printer");
   await printOrder(order, selectedPrinter);
 
-  recentOrders[0].printed = true;
+  const i = recentOrders.findIndex(o => o.id === order.id);
+  if (i >= 0) recentOrders[i].printed = true;
   sendToRenderer("order-printed", { orderId: order.id, recentOrders });
 }
 
