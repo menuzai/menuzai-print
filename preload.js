@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("api", {
   setPrinter: (name) => ipcRenderer.invoke("set-printer", name),
   testPrint: () => ipcRenderer.invoke("test-print"),
   openDashboard: () => ipcRenderer.invoke("open-dashboard"),
+  closeWindow: () => ipcRenderer.invoke("close-window"),
 
   on: (channel, fn) => {
     const allowed = ["auth-state", "connection-state", "new-order", "order-printed"];

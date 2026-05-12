@@ -108,8 +108,8 @@ function createTrayWindow() {
     show: false,
     frame: false,
     resizable: false,
-    alwaysOnTop: true,
-    skipTaskbar: true,
+    alwaysOnTop: false,
+    skipTaskbar: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -118,12 +118,7 @@ function createTrayWindow() {
   });
 
   trayWindow.loadFile("renderer.html");
-
-  trayWindow.on("blur", () => {
-    if (!trayWindow.webContents.isDevToolsOpened()) {
-      trayWindow.hide();
-    }
-  });
+  // Não fecha ao perder o foco — fica aberta até o usuário fechar
 }
 
 // ── Print Window (hidden) ─────────────────────────────────────────────────────
@@ -404,6 +399,10 @@ ipcMain.handle("test-print", async () => {
 
 ipcMain.handle("open-dashboard", () => {
   shell.openExternal("https://menuzai.com/dashboard");
+});
+
+ipcMain.handle("close-window", () => {
+  if (trayWindow) trayWindow.hide();
 });
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
