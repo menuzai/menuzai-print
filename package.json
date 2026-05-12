@@ -1,0 +1,47 @@
+{
+  "name": "menuzai-print",
+  "version": "1.0.0",
+  "description": "MenuzAI Print — impressão automática de pedidos",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win",
+    "build:mac": "electron-builder --mac"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.4",
+    "electron-store": "^8.2.0"
+  },
+  "devDependencies": {
+    "electron": "^35.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.menuzai.print",
+    "productName": "MenuzAI Print",
+    "copyright": "Copyright © 2026 MenuzAI",
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer.html",
+      "print.html",
+      "assets/**"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [{ "target": "nsis", "arch": ["x64"] }, { "target": "portable", "arch": ["x64"] }],
+      "sign": null
+    },
+    "mac": {
+      "icon": "assets/icon.icns",
+      "target": [{ "target": "dmg", "arch": ["x64", "arm64"] }]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": false,
+      "runAfterFinish": true
+    }
+  }
+}

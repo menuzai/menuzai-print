@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MenuzAI Print</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+      background: #ffffff;
+      color: #1a1a1a;
+      user-select: none;
+      overflow: hidden;
+      border-radius: 12px;
+    }
+
+    /* ── Header ── */
+    .header {
+      background: linear-gradient(135deg, #f97316, #ea580c);
+      padding: 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border-radius: 12px 12px 0 0;
+    }
+    .header-icon { font-size: 22px; }
+    .header-title { color: white; font-weight: 700; font-size: 15px; }
+    .header-sub { color: rgba(255,255,255,0.75); font-size: 11px; margin-top: 1px; }
+
+    /* ── Status badge ── */
+    .status-badge {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      background: rgba(255,255,255,0.2);
+      border-radius: 20px;
+      padding: 4px 10px;
+      color: white;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: #86efac;
+    }
+    .dot.offline { background: rgba(255,255,255,0.4); }
+
+    /* ── Body ── */
+    .body { padding: 16px; height: calc(100% - 72px); overflow-y: auto; }
+
+    /* ── Login ── */
+    #login-view { display: flex; flex-direction: column; gap: 12px; }
+    #login-view .logo { text-align: center; font-size: 28px; margin-bottom: 4px; }
+    #login-view h2 { text-align: center; font-size: 16px; color: #1a1a1a; }
+    #login-view p { text-align: center; font-size: 12px; color: #6b7280; margin-bottom: 4px; }
+
+    label { font-size: 12px; font-weight: 600; color: #374151; display: block; margin-bottom: 4px; }
+    input {
+      width: 100%;
+      border: 1.5px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 9px 12px;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s;
+      background: #f9fafb;
+    }
+    input:focus { border-color: #f97316; background: white; }
+
+    .btn {
+      width: 100%;
+      padding: 10px;
+      border: none;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s, transform 0.1s;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary { background: #f97316; color: white; }
+    .btn-primary:hover { background: #ea580c; }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-outline {
+      background: transparent;
+      color: #6b7280;
+      border: 1.5px solid #e5e7eb;
+      font-size: 12px;
+      padding: 8px;
+    }
+    .btn-outline:hover { border-color: #9ca3af; color: #374151; }
+
+    .error-msg { color: #dc2626; font-size: 12px; text-align: center; background: #fef2f2; padding: 8px; border-radius: 6px; }
+
+    /* ── Dashboard ── */
+    #dashboard-view { display: none; flex-direction: column; gap: 12px; }
+
+    .card {
+      background: #f9fafb;
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .card-title { font-size: 11px; font-weight: 700; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px; }
+
+    /* Connection status */
+    .conn-row { display: flex; align-items: center; gap: 8px; }
+    .conn-dot { width: 10px; height: 10px; border-radius: 50%; background: #86efac; flex-shrink: 0; }
+    .conn-dot.offline { background: #fca5a5; }
+    .conn-text { font-weight: 600; font-size: 13px; }
+    .conn-sub { font-size: 11px; color: #9ca3af; margin-top: 2px; }
+
+    /* Printer select */
+    select {
+      width: 100%;
+      border: 1.5px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+      background: white;
+      outline: none;
+      cursor: pointer;
+    }
+    select:focus { border-color: #f97316; }
+
+    .btn-row { display: flex; gap: 8px; margin-top: 8px; }
+    .btn-row .btn { flex: 1; }
+
+    /* Orders log */
+    .orders-list { display: flex; flex-direction: column; gap: 6px; max-height: 160px; overflow-y: auto; }
+    .order-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      background: white;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      font-size: 12px;
+    }
+    .order-item.new { border-color: #fed7aa; background: #fff7ed; }
+    .order-num { font-weight: 700; color: #f97316; }
+    .order-name { color: #374151; flex: 1; margin: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .order-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 20px;
+      background: #dcfce7;
+      color: #16a34a;
+    }
+    .order-badge.pending { background: #fef3c7; color: #d97706; }
+
+    .empty-orders { text-align: center; color: #9ca3af; font-size: 12px; padding: 12px 0; }
+
+    .footer-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-top: 8px;
+      border-top: 1px solid #f3f4f6;
+      margin-top: 4px;
+    }
+    .footer-link { font-size: 11px; color: #9ca3af; cursor: pointer; }
+    .footer-link:hover { color: #f97316; }
+
+    /* Spinner */
+    .spinner {
+      width: 16px; height: 16px;
+      border: 2px solid rgba(255,255,255,0.3);
+      border-top-color: white;
+      border-radius: 50%;
+      animation: spin 0.6s linear infinite;
+      display: inline-block;
+      vertical-align: middle;
+      margin-right: 6px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Pulse for new order */
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+    .pulse { animation: pulse 1s ease-in-out 3; }
+  </style>
+</head>
+<body>
+  <!-- Header -->
+  <div class="header">
+    <span class="header-icon">🖨️</span>
+    <div>
+      <div class="header-title">MenuzAI Print</div>
+      <div class="header-sub" id="header-sub">Impressão automática de pedidos</div>
+    </div>
+    <div class="status-badge" id="status-badge">
+      <span class="dot offline" id="status-dot"></span>
+      <span id="status-text">Offline</span>
+    </div>
+  </div>
+
+  <div class="body">
+
+    <!-- ── LOGIN ── -->
+    <div id="login-view">
+      <div class="logo">🍔</div>
+      <h2>Entrar no MenuzAI Print</h2>
+      <p>Use a mesma conta do seu painel MenuzAI</p>
+
+      <div>
+        <label for="email">E-mail</label>
+        <input type="email" id="email" placeholder="seu@email.com" autocomplete="email" />
+      </div>
+      <div>
+        <label for="password">Senha</label>
+        <input type="password" id="password" placeholder="••••••••" autocomplete="current-password" />
+      </div>
+
+      <div id="login-error" style="display:none;" class="error-msg"></div>
+
+      <button class="btn btn-primary" id="login-btn" onclick="doLogin()">Entrar</button>
+    </div>
+
+    <!-- ── DASHBOARD ── -->
+    <div id="dashboard-view">
+
+      <!-- Connection status -->
+      <div class="card">
+        <div class="card-title">Status</div>
+        <div class="conn-row">
+          <div class="conn-dot offline" id="conn-dot"></div>
+          <div>
+            <div class="conn-text" id="conn-text">Conectando...</div>
+            <div class="conn-sub" id="conn-sub">Aguarde...</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Printer selection -->
+      <div class="card">
+        <div class="card-title">Impressora</div>
+        <select id="printer-select" onchange="onPrinterChange()">
+          <option value="">⏳ Carregando impressoras...</option>
+        </select>
+        <div class="btn-row">
+          <button class="btn btn-outline" onclick="testPrint()">🖨️ Teste</button>
+          <button class="btn btn-outline" onclick="openDashboard()">🌐 Painel</button>
+        </div>
+      </div>
+
+      <!-- Recent orders -->
+      <div class="card">
+        <div class="card-title">Últimos pedidos impressos</div>
+        <div class="orders-list" id="orders-list">
+          <div class="empty-orders">Nenhum pedido ainda</div>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="footer-row">
+        <span class="footer-link" onclick="doLogout()">Sair da conta</span>
+        <span style="font-size:11px;color:#d1d5db;">v1.0.0</span>
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    let printers = [];
+
+    // ── Init ──────────────────────────────────────────────────────────────────
+    window.addEventListener("DOMContentLoaded", async () => {
+      const state = await window.api.getState();
+      if (state.logged) {
+        showDashboard(state);
+        loadPrinters(state.printer);
+        renderOrders(state.recentOrders || []);
+        updateConnection(state.connected, state.restaurant);
+      }
+
+      window.api.on("auth-state", (data) => {
+        if (data.logged) {
+          showDashboard(data);
+          loadPrinters(null);
+        } else {
+          showLogin();
+          if (data.error) showLoginError(data.error);
+        }
+      });
+
+      window.api.on("connection-state", (data) => {
+        updateConnection(data.connected, data.restaurant);
+      });
+
+      window.api.on("new-order", (data) => {
+        renderOrders(data.recentOrders);
+        flashNewOrder(data.order);
+      });
+
+      window.api.on("order-printed", (data) => {
+        renderOrders(data.recentOrders);
+      });
+
+      // Enter key on password
+      document.getElementById("password").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") doLogin();
+      });
+    });
+
+    // ── Login ─────────────────────────────────────────────────────────────────
+    async function doLogin() {
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value;
+      if (!email || !password) return;
+
+      const btn = document.getElementById("login-btn");
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span>Entrando...';
+      hideLoginError();
+
+      const result = await window.api.login(email, password);
+
+      if (result.error) {
+        showLoginError(result.error);
+        btn.disabled = false;
+        btn.textContent = "Entrar";
+        return;
+      }
+
+      showDashboard({ restaurant: result.restaurant });
+      loadPrinters(null);
+    }
+
+    async function doLogout() {
+      await window.api.logout();
+      showLogin();
+    }
+
+    function showLoginError(msg) {
+      const el = document.getElementById("login-error");
+      el.textContent = msg;
+      el.style.display = "block";
+    }
+    function hideLoginError() {
+      document.getElementById("login-error").style.display = "none";
+    }
+
+    // ── Views ─────────────────────────────────────────────────────────────────
+    function showLogin() {
+      document.getElementById("login-view").style.display = "flex";
+      document.getElementById("dashboard-view").style.display = "none";
+      document.getElementById("header-sub").textContent = "Impressão automática de pedidos";
+      setStatusBadge(false);
+    }
+
+    function showDashboard(state) {
+      document.getElementById("login-view").style.display = "none";
+      document.getElementById("dashboard-view").style.display = "flex";
+      if (state.restaurant) {
+        document.getElementById("header-sub").textContent = state.restaurant.name;
+      }
+    }
+
+    // ── Connection ────────────────────────────────────────────────────────────
+    function updateConnection(connected, restaurant) {
+      const dot = document.getElementById("conn-dot");
+      const text = document.getElementById("conn-text");
+      const sub = document.getElementById("conn-sub");
+      dot.className = "conn-dot" + (connected ? "" : " offline");
+      text.textContent = connected ? "Conectado — ouvindo pedidos" : "Desconectado";
+      sub.textContent = connected
+        ? `Restaurante: ${restaurant?.name || "—"}`
+        : "Verifique sua conexão";
+      setStatusBadge(connected);
+    }
+
+    function setStatusBadge(connected) {
+      document.getElementById("status-dot").className = "dot" + (connected ? "" : " offline");
+      document.getElementById("status-text").textContent = connected ? "Online" : "Offline";
+    }
+
+    // ── Printers ──────────────────────────────────────────────────────────────
+    async function loadPrinters(selectedName) {
+      printers = await window.api.getPrinters();
+      const select = document.getElementById("printer-select");
+      select.innerHTML = '<option value="">— Impressora padrão do sistema —</option>';
+      printers.forEach(p => {
+        const opt = document.createElement("option");
+        opt.value = p.name;
+        opt.textContent = p.name;
+        if (p.name === selectedName) opt.selected = true;
+        select.appendChild(opt);
+      });
+    }
+
+    function onPrinterChange() {
+      const val = document.getElementById("printer-select").value;
+      window.api.setPrinter(val);
+    }
+
+    // ── Actions ───────────────────────────────────────────────────────────────
+    async function testPrint() {
+      const btn = event.target;
+      btn.disabled = true;
+      btn.textContent = "Imprimindo...";
+      await window.api.testPrint();
+      btn.disabled = false;
+      btn.textContent = "🖨️ Teste";
+    }
+
+    function openDashboard() {
+      window.api.openDashboard();
+    }
+
+    // ── Orders list ───────────────────────────────────────────────────────────
+    function renderOrders(orders) {
+      const list = document.getElementById("orders-list");
+      if (!orders || orders.length === 0) {
+        list.innerHTML = '<div class="empty-orders">Nenhum pedido ainda</div>';
+        return;
+      }
+      list.innerHTML = orders.slice(0, 10).map(o => `
+        <div class="order-item ${!o.printed ? "new" : ""}">
+          <span class="order-num">#${o.order_number}</span>
+          <span class="order-name">${o.customer_name || "Cliente"}</span>
+          <span class="order-badge ${o.printed ? "" : "pending"}">${o.printed ? "✓ Impresso" : "⏳ Imprimindo"}</span>
+        </div>
+      `).join("");
+    }
+
+    function flashNewOrder(order) {
+      const list = document.getElementById("orders-list");
+      list.classList.add("pulse");
+      setTimeout(() => list.classList.remove("pulse"), 3000);
+    }
+  </script>
+</body>
+</html>
