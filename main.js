@@ -304,26 +304,45 @@ async function handleOrderAccepted(order) {
 }
 
 // ── Printing ──────────────────────────────────────────────────────────────────
-async function printOrder(order, printerName) {
-  // Fetch order items
-  let items = [];
-  if (supabase) {
+async function printOrder(order, printerName, itemsOverride) {
+  const widthMm = store.get("paperWidth") === 58 ? 58 : 80;
+
+  // Fetch order items. order_items only has name/price/quantity — extras and
+  // complements live in separate join tables (order_item_extras/item_extras,
+  // order_item_complements/complement_options), same shape as the dashboard.
+  let items = itemsOverride || [];
+  if (!itemsOverride && supabase) {
     const { data } = await supabase
       .from("order_items")
-      .select("item_name, quantity, unit_price, total_price, notes, extras")
+      .select("name, quantity, price, order_item_extras(item_extras(name, price)), order_item_complements(complement_options(name, price))")
       .eq("order_id", order.id);
     items = data || [];
   }
 
-  const html = buildComandaHtml(order, items);
+  const html = buildComandaHtml(order, items, widthMm);
 
   return new Promise((resolve) => {
     printWindow.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
-    printWindow.webContents.once("did-finish-load", () => {
+    printWindow.webContents.once("did-finish-load", async () => {
+      // The installed Windows printer driver (e.g. a generic "POS58 Printer"
+      // queue) doesn't reliably honor continuous-roll/auto page length, and
+      // falls back to a full default page, wasting paper. Measuring the
+      // rendered content and passing an exact pageSize in microns sidesteps
+      // that — same fix as the web dashboard, but through Electron's native
+      // print pipeline instead of CSS @page.
+      let heightMicrons = 200000; // ~200mm fallback if measuring fails
+      try {
+        const contentHeightPx = await printWindow.webContents.executeJavaScript("document.body.scrollHeight");
+        heightMicrons = Math.ceil((contentHeightPx * 25400) / 96) + 5000;
+      } catch {
+        // keep fallback height
+      }
+
       const options = {
         silent: true,
         printBackground: true,
         margins: { marginType: "none" },
+        pageSize: { width: widthMm * 1000, height: heightMicrons },
       };
       if (printerName) options.deviceName = printerName;
 
@@ -335,7 +354,7 @@ async function printOrder(order, printerName) {
   });
 }
 
-function buildComandaHtml(order, items) {
+function buildComandaHtml(order, items, widthMm) {
   const typeLabel =
     order.order_type === "delivery" ? "🛵 Entrega" :
     order.order_type === "pickup" ? "📦 Retirada" : "🍽️ Mesa";
@@ -345,26 +364,27 @@ function buildComandaHtml(order, items) {
     : new Date().toLocaleString("pt-BR");
 
   const itemsHtml = items.map(i => {
-    const extras = Array.isArray(i.extras) ? i.extras : [];
-    const extrasHtml = extras.map(e =>
+    const complements = (i.order_item_complements || []).map(oc => oc.complement_options).filter(Boolean);
+    const extras = (i.order_item_extras || []).map(oe => oe.item_extras).filter(Boolean);
+    const addOnsHtml = [...complements, ...extras].map(e =>
       `<div class="extra">+ ${e.name}${e.price > 0 ? ` (R$${Number(e.price).toFixed(2)})` : ""}</div>`
     ).join("");
-    const total = (i.total_price ?? i.unit_price * i.quantity);
+    const total = (i.price ?? 0) * (i.quantity ?? 1);
     return `
       <div class="item">
         <div class="item-row">
-          <span>${i.quantity}x ${i.item_name}</span>
+          <span>${i.quantity}x ${i.name}</span>
           <span>R$${Number(total).toFixed(2)}</span>
         </div>
-        ${extrasHtml}
-        ${i.notes ? `<div class="extra obs">Obs: ${i.notes}</div>` : ""}
+        ${addOnsHtml}
       </div>`;
   }).join("");
 
   return `<!DOCTYPE html><html><head><meta charset="utf-8">
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { font-family: 'Courier New', monospace; font-size: 12px; width: 80mm; padding: 4mm; }
+    @page { size: ${widthMm}mm auto; margin: 0; }
+    body { font-family: 'Courier New', monospace; font-size: ${widthMm === 58 ? 11 : 12}px; width: ${widthMm}mm; padding: 4mm; }
     .center { text-align: center; }
     .bold { font-weight: bold; }
     .big { font-size: 15px; font-weight: bold; }
@@ -375,7 +395,6 @@ function buildComandaHtml(order, items) {
     .extra { padding-left: 12px; font-size: 11px; color: #333; }
     .obs { font-style: italic; }
     .total { display: flex; justify-content: space-between; font-size: 14px; font-weight: bold; margin-top: 4px; }
-    @media print { body { width: 80mm; } }
   </style>
   </head><body>
     <div class="center big">PEDIDO #${order.order_number}</div>
@@ -406,6 +425,7 @@ ipcMain.handle("get-state", () => ({
   restaurant: currentRestaurant,
   recentOrders,
   printer: store.get("printer") || null,
+  paperWidth: store.get("paperWidth") === 58 ? 58 : 80,
 }));
 
 ipcMain.handle("get-printers", async () => {
@@ -431,10 +451,14 @@ ipcMain.handle("test-print", async () => {
     is_test: true,
   };
   const fakeItems = [
-    { item_name: "Hambúrguer Smash", quantity: 2, unit_price: 19.90, total_price: 39.80, notes: null, extras: [{ name: "Bacon extra", price: 3.00 }] },
-    { item_name: "Refrigerante", quantity: 1, unit_price: 7.00, total_price: 7.00, notes: null, extras: [] },
+    { name: "Hambúrguer Smash", quantity: 2, price: 19.90, order_item_extras: [{ item_extras: { name: "Bacon extra", price: 3.00 } }], order_item_complements: [] },
+    { name: "Refrigerante", quantity: 1, price: 7.00, order_item_extras: [], order_item_complements: [] },
   ];
-  return printOrder(fakeOrder, fakePrinter);
+  return printOrder(fakeOrder, fakePrinter, fakeItems);
+});
+
+ipcMain.handle("set-paper-width", (_, mm) => {
+  store.set("paperWidth", mm === 58 ? 58 : 80);
 });
 
 ipcMain.handle("open-dashboard", () => {

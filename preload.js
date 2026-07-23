@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("api", {
   getState: () => ipcRenderer.invoke("get-state"),
   getPrinters: () => ipcRenderer.invoke("get-printers"),
   setPrinter: (name) => ipcRenderer.invoke("set-printer", name),
+  setPaperWidth: (mm) => ipcRenderer.invoke("set-paper-width", mm),
   testPrint: () => ipcRenderer.invoke("test-print"),
   openDashboard: () => ipcRenderer.invoke("open-dashboard"),
   closeWindow: () => ipcRenderer.invoke("close-window"),

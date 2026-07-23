@@ -269,6 +269,10 @@
         <select id="printer-select" onchange="onPrinterChange()">
           <option value="">⏳ Carregando impressoras...</option>
         </select>
+        <select id="paper-width-select" onchange="onPaperWidthChange()" style="margin-top:8px;">
+          <option value="80">Papel 80mm</option>
+          <option value="58">Papel 58mm</option>
+        </select>
         <div class="btn-row">
           <button class="btn btn-outline" onclick="testPrint()">🖨️ Teste</button>
           <button class="btn btn-outline" onclick="openDashboard()">🌐 Painel</button>
@@ -286,7 +290,7 @@
       <!-- Footer -->
       <div class="footer-row">
         <span class="footer-link" onclick="doLogout()">Sair da conta</span>
-        <span style="font-size:11px;color:#d1d5db;">v1.0.0</span>
+        <span style="font-size:11px;color:#d1d5db;">v1.0.1</span>
       </div>
 
     </div>
@@ -301,6 +305,7 @@
       if (state.logged) {
         showDashboard(state);
         loadPrinters(state.printer);
+        document.getElementById("paper-width-select").value = String(state.paperWidth || 80);
         renderOrders(state.recentOrders || []);
         updateConnection(state.connected, state.restaurant);
       }
@@ -472,6 +477,11 @@
     function onPrinterChange() {
       const val = document.getElementById("printer-select").value;
       window.api.setPrinter(val);
+    }
+
+    function onPaperWidthChange() {
+      const val = Number(document.getElementById("paper-width-select").value);
+      window.api.setPaperWidth(val);
     }
 
     // ── Actions ───────────────────────────────────────────────────────────────
