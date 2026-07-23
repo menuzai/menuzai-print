@@ -213,7 +213,8 @@ function startRealtime() {
 
   realtimeChannel = supabase
     .channel(`orders-print-${currentRestaurant.id}`)
-    // Novo pedido chega → mostra notificação e adiciona na lista
+    // Novo pedido chega → notifica e imprime na hora (mesma regra do painel
+    // web: PIX espera o comprovante, não imprime ainda sem prova de pagamento)
     .on(
       "postgres_changes",
       {
@@ -224,7 +225,7 @@ function startRealtime() {
       },
       (payload) => handleOrderReceived(payload.new)
     )
-    // Restaurante aceita pedido (status → "preparing") → imprime
+    // Comprovante PIX chega depois → imprime agora que tem prova de pagamento
     .on(
       "postgres_changes",
       {
@@ -236,8 +237,8 @@ function startRealtime() {
       (payload) => {
         const order = payload.new;
         const prev  = payload.old;
-        if (order.status === "preparing" && prev.status !== "preparing") {
-          handleOrderAccepted(order);
+        if (order.payment_method === "pix" && order.payment_proof_url && !prev.payment_proof_url) {
+          handlePixProofArrived(order);
         }
       }
     )
@@ -258,8 +259,8 @@ function stopRealtime() {
 
 // ── Order handling ────────────────────────────────────────────────────────────
 
-// Pedido chegou (INSERT) — notifica e mostra na lista, ainda não imprime
-function handleOrderReceived(order) {
+// Pedido chegou (INSERT) — notifica e imprime na hora, exceto PIX aguardando comprovante
+async function handleOrderReceived(order) {
   if (order.is_test) return;
 
   recentOrders.unshift({ ...order, printed: false, time: new Date().toLocaleTimeString("pt-BR") });
@@ -267,15 +268,35 @@ function handleOrderReceived(order) {
 
   sendToRenderer("new-order", { order, recentOrders });
 
-  new Notification({
-    title: `🔔 Novo pedido #${order.order_number}`,
-    body: `${order.customer_name || "Cliente"} — R$${(order.total_price || 0).toFixed(2)} — Aguardando aceitação`,
-    silent: false,
-  }).show();
+  if (order.payment_method === "pix") {
+    new Notification({
+      title: `🔔 Novo pedido #${order.order_number}`,
+      body: `${order.customer_name || "Cliente"} — R$${(order.total_price || 0).toFixed(2)} — Aguardando comprovante PIX`,
+      silent: false,
+    }).show();
+    return;
+  }
+
+  await printReceivedOrder(order);
 }
 
-// Pedido aceito (UPDATE → "preparing") — imprime a comanda
-async function handleOrderAccepted(order) {
+async function printReceivedOrder(order) {
+  new Notification({
+    title: `🖨️ Imprimindo pedido #${order.order_number}`,
+    body: `${order.customer_name || "Cliente"} — R$${(order.total_price || 0).toFixed(2)}`,
+    silent: false,
+  }).show();
+
+  const selectedPrinter = store.get("printer");
+  await printOrder(order, selectedPrinter);
+
+  const i = recentOrders.findIndex(o => o.id === order.id);
+  if (i >= 0) recentOrders[i].printed = true;
+  sendToRenderer("order-printed", { orderId: order.id, recentOrders });
+}
+
+// Comprovante PIX chega (UPDATE) — imprime a comanda
+async function handlePixProofArrived(order) {
   if (order.is_test) return;
 
   // Atualiza ou adiciona na lista (pode ter chegado antes do INSERT chegar)
@@ -289,18 +310,7 @@ async function handleOrderAccepted(order) {
 
   sendToRenderer("new-order", { order, recentOrders });
 
-  new Notification({
-    title: `🖨️ Imprimindo pedido #${order.order_number}`,
-    body: `${order.customer_name || "Cliente"} — R$${(order.total_price || 0).toFixed(2)}`,
-    silent: false,
-  }).show();
-
-  const selectedPrinter = store.get("printer");
-  await printOrder(order, selectedPrinter);
-
-  const i = recentOrders.findIndex(o => o.id === order.id);
-  if (i >= 0) recentOrders[i].printed = true;
-  sendToRenderer("order-printed", { orderId: order.id, recentOrders });
+  await printReceivedOrder(order);
 }
 
 // ── Printing ──────────────────────────────────────────────────────────────────
