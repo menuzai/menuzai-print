@@ -340,10 +340,17 @@ async function printOrder(order, printerName, itemsOverride) {
       // rendered content and passing an exact pageSize in microns sidesteps
       // that — same fix as the web dashboard, but through Electron's native
       // print pipeline instead of CSS @page.
+      //
+      // "did-finish-load" only means the navigation/resource load finished —
+      // Chromium's layout pass for a data: URL can still land a beat later,
+      // so measuring immediately here caught scrollHeight at ~0 and printed
+      // a near-blank sliver of paper. A short wait plus a sanity floor fixes it.
       let heightMicrons = 200000; // ~200mm fallback if measuring fails
       try {
+        await new Promise((r) => setTimeout(r, 150));
         const contentHeightPx = await printWindow.webContents.executeJavaScript("document.body.scrollHeight");
-        heightMicrons = Math.ceil((contentHeightPx * 25400) / 96) + 5000;
+        const measuredMicrons = Math.ceil((contentHeightPx * 25400) / 96) + 5000;
+        heightMicrons = Math.max(measuredMicrons, 40000); // never below ~40mm
       } catch {
         // keep fallback height
       }
