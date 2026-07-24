@@ -1,6 +1,8 @@
 const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, shell, Notification } = require("electron");
 const path = require("path");
 const Store = require("electron-store");
+const { PrintQueue } = require("./queue");
+const { processPrintJob } = require("./print-engine");
 
 // ── Config ────────────────────────────────────────────────────────────────────
 const SUPABASE_URL = "https://ixbydyiuacoueipvwmep.supabase.co";
@@ -18,6 +20,7 @@ let isConnected = false;
 let currentUser = null;
 let currentRestaurant = null;
 let recentOrders = [];
+let printQueue = null;
 
 // ── App single-instance lock ──────────────────────────────────────────────────
 const gotLock = app.requestSingleInstanceLock();
@@ -42,6 +45,7 @@ app.whenReady().then(async () => {
   createTray();
   createTrayWindow();
   createPrintWindow();
+  initPrintQueue();
 
   // Auto-login if session saved
   const savedSession = store.get("session");
@@ -130,6 +134,33 @@ function createPrintWindow() {
     skipTaskbar: true,
     webPreferences: { contextIsolation: true },
   });
+}
+
+// ── Print Queue ───────────────────────────────────────────────────────────────
+// Realtime → Fila → Print Engine → Printer Adapter. This wires the Fila
+// (PrintQueue) to the Print Engine (processPrintJob) and reflects the
+// outcome of every job back into the tray UI — supabase/printWindow are
+// read live via closure since both are only assigned after this runs.
+function initPrintQueue() {
+  printQueue = new PrintQueue(store, (job) => processPrintJob(job, { supabase, printWindow }));
+
+  printQueue.onJobDone((job) => {
+    const success = job.status === "success";
+    const i = recentOrders.findIndex(o => o.id === job.orderId);
+    if (i >= 0) recentOrders[i].printed = success;
+    sendToRenderer("order-printed", { orderId: job.orderId, recentOrders, success });
+
+    if (!success) {
+      console.error(`[print] falhou pedido #${job.order.order_number} (${job.orderId}) após ${job.attempts.length} tentativa(s)`);
+      new Notification({
+        title: `⚠️ Falha ao imprimir pedido #${job.order.order_number}`,
+        body: "A impressora não confirmou a impressão. Verifique a conexão.",
+        silent: false,
+      }).show();
+    }
+  });
+
+  printQueue.resume();
 }
 
 // ── Supabase ──────────────────────────────────────────────────────────────────
@@ -259,8 +290,9 @@ function stopRealtime() {
 
 // ── Order handling ────────────────────────────────────────────────────────────
 
-// Pedido chegou (INSERT) — notifica e imprime na hora, exceto PIX aguardando comprovante
-async function handleOrderReceived(order) {
+// Pedido chegou (INSERT) — notifica e enfileira a impressão, exceto PIX
+// aguardando comprovante
+function handleOrderReceived(order) {
   if (order.is_test) return;
 
   recentOrders.unshift({ ...order, printed: false, time: new Date().toLocaleTimeString("pt-BR") });
@@ -277,35 +309,11 @@ async function handleOrderReceived(order) {
     return;
   }
 
-  await printReceivedOrder(order);
+  enqueuePrint(order);
 }
 
-async function printReceivedOrder(order) {
-  new Notification({
-    title: `🖨️ Imprimindo pedido #${order.order_number}`,
-    body: `${order.customer_name || "Cliente"} — R$${(order.total_price || 0).toFixed(2)}`,
-    silent: false,
-  }).show();
-
-  const selectedPrinter = store.get("printer");
-  const success = await printOrder(order, selectedPrinter);
-
-  const i = recentOrders.findIndex(o => o.id === order.id);
-  if (i >= 0) recentOrders[i].printed = success;
-  sendToRenderer("order-printed", { orderId: order.id, recentOrders, success });
-
-  if (!success) {
-    console.error(`[print] falhou pedido #${order.order_number} (${order.id})`);
-    new Notification({
-      title: `⚠️ Falha ao imprimir pedido #${order.order_number}`,
-      body: "A impressora não confirmou a impressão. Verifique a conexão.",
-      silent: false,
-    }).show();
-  }
-}
-
-// Comprovante PIX chega (UPDATE) — imprime a comanda
-async function handlePixProofArrived(order) {
+// Comprovante PIX chega (UPDATE) — enfileira a impressão
+function handlePixProofArrived(order) {
   if (order.is_test) return;
 
   // Atualiza ou adiciona na lista (pode ter chegado antes do INSERT chegar)
@@ -319,141 +327,22 @@ async function handlePixProofArrived(order) {
 
   sendToRenderer("new-order", { order, recentOrders });
 
-  await printReceivedOrder(order);
+  enqueuePrint(order);
 }
 
-// ── Printing ──────────────────────────────────────────────────────────────────
-// printWindow is a single shared BrowserWindow reused for every print job —
-// two orders arriving close together could both call loadURL() on it before
-// the first one's did-finish-load fires, mixing up which comanda gets
-// measured/printed. Chaining every call onto the same promise serializes
-// them so only one print job touches printWindow at a time. The proper
-// persisted queue (with retry/job tracking) comes later — this is just the
-// minimal lock needed for correctness right now.
-let printChain = Promise.resolve();
+function enqueuePrint(order, itemsOverride) {
+  new Notification({
+    title: `🖨️ Imprimindo pedido #${order.order_number}`,
+    body: `${order.customer_name || "Cliente"} — R$${(order.total_price || 0).toFixed(2)}`,
+    silent: false,
+  }).show();
 
-function printOrder(order, printerName, itemsOverride) {
-  const result = printChain.then(() => printOrderInternal(order, printerName, itemsOverride));
-  // keep the chain alive even if this job fails, so the next one still runs
-  printChain = result.catch(() => {});
-  return result;
-}
-
-async function printOrderInternal(order, printerName, itemsOverride) {
-  const widthMm = store.get("paperWidth") === 58 ? 58 : 80;
-
-  // Fetch order items. order_items only has name/price/quantity — extras and
-  // complements live in separate join tables (order_item_extras/item_extras,
-  // order_item_complements/complement_options), same shape as the dashboard.
-  let items = itemsOverride || [];
-  if (!itemsOverride && supabase) {
-    const { data } = await supabase
-      .from("order_items")
-      .select("name, quantity, price, order_item_extras(item_extras(name, price)), order_item_complements(complement_options(name, price))")
-      .eq("order_id", order.id);
-    items = data || [];
-  }
-
-  const html = buildComandaHtml(order, items, widthMm);
-
-  return new Promise((resolve) => {
-    printWindow.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
-    printWindow.webContents.once("did-finish-load", async () => {
-      // The installed Windows printer driver (e.g. a generic "POS58 Printer"
-      // queue) doesn't reliably honor continuous-roll/auto page length, and
-      // falls back to a full default page, wasting paper. Measuring the
-      // rendered content and passing an exact pageSize in microns sidesteps
-      // that — same fix as the web dashboard, but through Electron's native
-      // print pipeline instead of CSS @page.
-      //
-      // "did-finish-load" only means the navigation/resource load finished —
-      // Chromium's layout pass for a data: URL can still land a beat later,
-      // so measuring immediately here caught scrollHeight at ~0 and printed
-      // a near-blank sliver of paper. A short wait plus a sanity floor fixes it.
-      let heightMicrons = 200000; // ~200mm fallback if measuring fails
-      try {
-        await new Promise((r) => setTimeout(r, 150));
-        const contentHeightPx = await printWindow.webContents.executeJavaScript("document.body.scrollHeight");
-        const measuredMicrons = Math.ceil((contentHeightPx * 25400) / 96) + 5000;
-        heightMicrons = Math.max(measuredMicrons, 40000); // never below ~40mm
-      } catch {
-        // keep fallback height
-      }
-
-      const options = {
-        silent: true,
-        printBackground: true,
-        margins: { marginType: "none" },
-        pageSize: { width: widthMm * 1000, height: heightMicrons },
-      };
-      if (printerName) options.deviceName = printerName;
-
-      printWindow.webContents.print(options, (success, reason) => {
-        if (!success) console.error("Print failed:", reason);
-        resolve(success);
-      });
-    });
+  printQueue.enqueue(order, {
+    printerName: store.get("printer"),
+    widthMm: store.get("paperWidth") === 58 ? 58 : 80,
+    restaurantName: currentRestaurant?.name,
+    itemsOverride,
   });
-}
-
-function buildComandaHtml(order, items, widthMm) {
-  const typeLabel =
-    order.order_type === "delivery" ? "🛵 Entrega" :
-    order.order_type === "pickup" ? "📦 Retirada" : "🍽️ Mesa";
-
-  const date = order.created_at
-    ? new Date(order.created_at).toLocaleString("pt-BR")
-    : new Date().toLocaleString("pt-BR");
-
-  const itemsHtml = items.map(i => {
-    const complements = (i.order_item_complements || []).map(oc => oc.complement_options).filter(Boolean);
-    const extras = (i.order_item_extras || []).map(oe => oe.item_extras).filter(Boolean);
-    const addOnsHtml = [...complements, ...extras].map(e =>
-      `<div class="extra">+ ${e.name}${e.price > 0 ? ` (R$${Number(e.price).toFixed(2)})` : ""}</div>`
-    ).join("");
-    const total = (i.price ?? 0) * (i.quantity ?? 1);
-    return `
-      <div class="item">
-        <div class="item-row">
-          <span>${i.quantity}x ${i.name}</span>
-          <span>R$${Number(total).toFixed(2)}</span>
-        </div>
-        ${addOnsHtml}
-      </div>`;
-  }).join("");
-
-  return `<!DOCTYPE html><html><head><meta charset="utf-8">
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    @page { size: ${widthMm}mm auto; margin: 0; }
-    body { font-family: 'Courier New', monospace; font-size: ${widthMm === 58 ? 11 : 12}px; width: ${widthMm}mm; padding: 4mm; }
-    .center { text-align: center; }
-    .bold { font-weight: bold; }
-    .big { font-size: 15px; font-weight: bold; }
-    hr { border: none; border-top: 1px dashed #000; margin: 4px 0; }
-    .row { display: flex; justify-content: space-between; margin: 2px 0; }
-    .item { margin-bottom: 4px; }
-    .item-row { display: flex; justify-content: space-between; font-weight: bold; }
-    .extra { padding-left: 12px; font-size: 11px; color: #333; }
-    .obs { font-style: italic; }
-    .total { display: flex; justify-content: space-between; font-size: 14px; font-weight: bold; margin-top: 4px; }
-  </style>
-  </head><body>
-    <div class="center big">PEDIDO #${order.order_number}</div>
-    <div class="center" style="font-size:10px;margin-top:2px;">${date}</div>
-    <div class="center" style="font-size:11px;margin-top:1px;">${currentRestaurant?.name || ""}</div>
-    <hr>
-    <div class="row"><span class="bold">Tipo:</span><span>${typeLabel}</span></div>
-    <div class="row"><span class="bold">Cliente:</span><span>${order.customer_name || "-"}</span></div>
-    ${order.customer_phone ? `<div class="row"><span class="bold">Tel:</span><span>${order.customer_phone}</span></div>` : ""}
-    ${order.delivery_address ? `<div style="margin:2px 0;"><span class="bold">End.:</span> ${order.delivery_address}</div>` : ""}
-    <hr>
-    <div class="bold" style="margin-bottom:4px;">ITENS</div>
-    ${itemsHtml || "<div style='color:#666;'>—</div>"}
-    <hr>
-    <div class="total"><span>TOTAL</span><span>R$${(order.total_price || 0).toFixed(2)}</span></div>
-    ${order.notes ? `<hr><div><span class="bold">Obs.:</span> ${order.notes}</div>` : ""}
-  </body></html>`;
 }
 
 // ── IPC handlers ──────────────────────────────────────────────────────────────
@@ -468,6 +357,7 @@ ipcMain.handle("get-state", () => ({
   recentOrders,
   printer: store.get("printer") || null,
   paperWidth: store.get("paperWidth") === 58 ? 58 : 80,
+  pendingPrintCount: printQueue ? printQueue.pendingCount() : 0,
 }));
 
 ipcMain.handle("get-printers", async () => {
@@ -479,7 +369,6 @@ ipcMain.handle("set-printer", (_, printerName) => {
 });
 
 ipcMain.handle("test-print", async () => {
-  const fakePrinter = store.get("printer");
   const fakeOrder = {
     id: "test",
     order_number: 0,
@@ -496,7 +385,20 @@ ipcMain.handle("test-print", async () => {
     { name: "Hambúrguer Smash", quantity: 2, price: 19.90, order_item_extras: [{ item_extras: { name: "Bacon extra", price: 3.00 } }], order_item_complements: [] },
     { name: "Refrigerante", quantity: 1, price: 7.00, order_item_extras: [], order_item_complements: [] },
   ];
-  return printOrder(fakeOrder, fakePrinter, fakeItems);
+  // Test print bypasses the queue on purpose — it's a manual, one-off action
+  // where the "Teste" button needs an immediate success/failure result,
+  // not queued/retried behavior.
+  const job = {
+    order: fakeOrder,
+    attempts: [],
+    meta: {
+      printerName: store.get("printer"),
+      widthMm: store.get("paperWidth") === 58 ? 58 : 80,
+      restaurantName: currentRestaurant?.name,
+      itemsOverride: fakeItems,
+    },
+  };
+  return processPrintJob(job, { supabase, printWindow });
 });
 
 ipcMain.handle("set-paper-width", (_, mm) => {
