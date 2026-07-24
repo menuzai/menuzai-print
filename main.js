@@ -288,11 +288,20 @@ async function printReceivedOrder(order) {
   }).show();
 
   const selectedPrinter = store.get("printer");
-  await printOrder(order, selectedPrinter);
+  const success = await printOrder(order, selectedPrinter);
 
   const i = recentOrders.findIndex(o => o.id === order.id);
-  if (i >= 0) recentOrders[i].printed = true;
-  sendToRenderer("order-printed", { orderId: order.id, recentOrders });
+  if (i >= 0) recentOrders[i].printed = success;
+  sendToRenderer("order-printed", { orderId: order.id, recentOrders, success });
+
+  if (!success) {
+    console.error(`[print] falhou pedido #${order.order_number} (${order.id})`);
+    new Notification({
+      title: `⚠️ Falha ao imprimir pedido #${order.order_number}`,
+      body: "A impressora não confirmou a impressão. Verifique a conexão.",
+      silent: false,
+    }).show();
+  }
 }
 
 // Comprovante PIX chega (UPDATE) — imprime a comanda
@@ -314,7 +323,23 @@ async function handlePixProofArrived(order) {
 }
 
 // ── Printing ──────────────────────────────────────────────────────────────────
-async function printOrder(order, printerName, itemsOverride) {
+// printWindow is a single shared BrowserWindow reused for every print job —
+// two orders arriving close together could both call loadURL() on it before
+// the first one's did-finish-load fires, mixing up which comanda gets
+// measured/printed. Chaining every call onto the same promise serializes
+// them so only one print job touches printWindow at a time. The proper
+// persisted queue (with retry/job tracking) comes later — this is just the
+// minimal lock needed for correctness right now.
+let printChain = Promise.resolve();
+
+function printOrder(order, printerName, itemsOverride) {
+  const result = printChain.then(() => printOrderInternal(order, printerName, itemsOverride));
+  // keep the chain alive even if this job fails, so the next one still runs
+  printChain = result.catch(() => {});
+  return result;
+}
+
+async function printOrderInternal(order, printerName, itemsOverride) {
   const widthMm = store.get("paperWidth") === 58 ? 58 : 80;
 
   // Fetch order items. order_items only has name/price/quantity — extras and

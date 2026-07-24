@@ -1,6 +1,6 @@
 {
   "name": "menuzai-print",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "MenuzAI Print — impressão automática de pedidos",
   "main": "main.js",
   "scripts": {
